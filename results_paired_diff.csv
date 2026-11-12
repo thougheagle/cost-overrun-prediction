@@ -1,0 +1,7 @@
+"split","comparison","diff","lo","hi","share_above_0"
+"random","rf - lda",0.021,-0.018,0.062,0.854
+"random","rf - knn",0.019,-0.014,0.054,0.864
+"random","rf - logistic",0.037,-0.013,0.091,0.933
+"time","rf - lda",0.059,-0.008,0.131,0.955
+"time","rf - knn",0.062,-0.019,0.139,0.932
+"time","rf - logistic",0.071,-0.015,0.165,0.935
