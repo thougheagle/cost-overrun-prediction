@@ -1,0 +1,549 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{textcomp}
+\usepackage{booktabs,array,graphicx,url}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\usepackage[ruled,linesnumbered,noend]{algorithm2e}
+\SetAlFnt{\small}\SetAlCapFnt{\small}\SetAlCapNameFnt{\small}
+\SetKwComment{tcc}{/* }{ */}
+\newcommand{\var}[1]{\texttt{#1}}
+\renewcommand{\topfraction}{0.85}\renewcommand{\textfraction}{0.1}
+\renewcommand{\floatpagefraction}{0.8}\setcounter{topnumber}{3}\setcounter{totalnumber}{4}
+
+\begin{document}
+
+\title{Predicting Officially Recorded Cost Overruns\\
+in Indian Infrastructure Projects\\
+from Approval-Stage Data}
+
+\author{\IEEEauthorblockN{Arwed Klein}
+\IEEEauthorblockA{Department of Data Science\\
+Florida Polytechnic University\\
+aklein0859@floridapoly.edu}}
+
+\maketitle
+
+\begin{abstract}
+Large infrastructure projects regularly exceed their approved budgets, yet it is unclear how much of this risk is visible before construction begins. We compare six classical classifiers -- logistic regression, linear discriminant analysis, k-nearest neighbors, naive Bayes, decision tree, and random forest -- on 1,817 Indian central-government projects, using only information available at approval: cost, sector, state, planned duration, and approval year. An audit of the labels shows that the recorded overrun mainly reflects whether a cost revision has been filed, so the models predict a recorded revision, not the final cost. On a random split, the random forest reaches a ROC-AUC of 0.83; predicting projects approved from March 2022 onward, the best model reaches 0.72. Approval year partly measures how long a project has been exposed to revision; without it, the models still reach 0.71--0.77 on the random split, and a weaker signal remains within approval-year cohorts, on states the models have never seen, and on near-complete projects labeled by actual spending. Approval-stage information thus carries moderate, not strong, signal, and the choice of evaluation matters more than the choice of model.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Cost overrun, infrastructure projects, classification, cross-validation, label audit, India.
+\end{IEEEkeywords}
+
+\section{Introduction and Motivation}
+Large infrastructure projects routinely cost more than their approved budgets. Flyvbjerg's analysis of megaproject performance, which underlies much of the later literature, finds that roughly nine out of ten projects run over budget, that overruns of up to 50\% in real terms are common and larger ones not unusual; only about one project in a thousand meets its budget, schedule, and benefit targets all at once \cite{flyvbjerg2014}. Flyvbjerg traces this persistence to political, technical, economic, and aesthetic incentives (the four ``sublimes'') and to two proximate causes: optimism bias, the tendency to underestimate cost and risk, and strategic misrepresentation, the deliberate understatement of cost at approval to secure funding.
+
+This raises a practical question for anyone approving or financing a project: how much of the eventual overrun could have been anticipated at approval, using only what is known before construction begins? If overruns were driven mainly by observable project characteristics (sector, scale, planned duration, region), a model trained on approval-stage data should flag high-risk projects early. Poor performance would be informative too, but it would not by itself show that the behavioral mechanisms above dominate; it is equally consistent with the limits of administrative records, with how the outcome is measured, and with the censoring discussed in Section~\ref{sec:data}. We therefore read predictive performance as an indication of what approval-stage information reveals with these models and features, not as a test between competing explanations.
+
+We train and compare six classical classifiers on a large public dataset of Indian central-government projects. We deliberately exclude variables that only appear during construction (realized delays, cumulative expenditure), because they would inflate accuracy without yielding a model that is usable at decision time -- a distinction that, as Section~\ref{sec:related} discusses, the literature does not consistently draw. This report contributes (i) a validated project table extracted from the report and an audit of what its overrun label measures; (ii) a comparison of six classifiers on a random and a chronological split, with thresholds tuned out of time and bootstrap intervals; (iii) checks that separate risk from project age and region: an ablation of the two strongest features, approval-year cohorts, and states the models have never seen; and (iv) a cross-check on a label based on money spent and a three-class extension.
+
+\section{Related Work}\label{sec:related}
+\textbf{Megaprojects and the Hiding Hand.} Most empirical work on cost overruns traces back to Flyvbjerg's studies of megaproject performance \cite{flyvbjerg2014}. This line of work also underpins a critique of Hirschman's ``Hiding Hand'' theory \cite{hirschman2014}, which held that underestimating a project's difficulty is beneficial: it lets projects start that would otherwise look too risky, while human creativity makes up for the initial error once work is underway. Flyvbjerg and Sunstein reject this on a much larger sample: the benevolent case Hirschman described is rare, and far more often the same blindness hides both unexpectedly high costs and unexpectedly low benefits, the ``malevolent'' Hiding Hand \cite{flyvbjerg2016}. The remedy proposed, reference class forecasting, takes an outside view: a new project's estimate is set from the distribution of outcomes in a class of comparable past projects, which bypasses both optimism bias and strategic misrepresentation, and was first applied to cost projections for UK transport projects such as the Edinburgh tram \cite{flyvbjerg2008}. Our approach is close in spirit, except that classical machine learning models play the role of the reference class and use several project attributes at once instead of a single class.
+
+\textbf{Causes of Overruns.} Abdelalim et al.\ review 405 studies and identify 66 distinct cost-overrun factors \cite{abdelalim2024}. The most central are planning and scheduling issues, inaccurate cost estimation, design inefficiencies, and unclear scope. These factors are strongly correlated: a deficiency in one area tends to trigger problems in others, so risks compound rather than add up. Nearly all of them describe process quality or site conditions, which large administrative monitoring datasets such as ours do not capture. Such data record structural attributes -- sector, scale, and location -- so our approach can only test how much overrun risk these proxies explain.
+
+\textbf{Machine Learning for Overrun Prediction.} Supervised learning has been applied directly to overrun prediction. One representative study predicts cost overrun during construction from monthly risk-register updates of 11 projects at a single large construction company \cite{turkyilmaz2024}. The outcome is a four-class cost-overrun ratio, and six classical classifiers are compared; the decision tree performs best, which the authors partly attribute to its being easy for a construction manager to interpret. Their stated limitations inform our design: the risk assessments are company-specific, the results rest on a single case, construction-phase data is harder to obtain than tender-stage data, and decision trees overfit small samples. We use the same kind of classical classifiers, but train on approval-stage variables and on roughly two orders of magnitude more projects. This addresses several of these limitations while introducing a new one (Section~\ref{sec:limits}).
+
+\textbf{Fuzzy Inference.} Plebankiewicz and Wieczorek instead encode expert judgment in a fuzzy inference model, arguing that project risks are too unique and historical data too scarce for a data-driven model \cite{plebankiewicz2020}. Their argument is the main counterposition to our design. A large administrative panel supplies the history they find missing, but only coarse attributes, whereas an expert-based model can draw on project-specific risks that no such panel records. Our results show how far the data-driven side of this trade-off goes.
+
+\textbf{Overruns in India and South Asia.} Singh \cite{singh2010} studies 894 publicly funded Indian infrastructure projects from 17 sectors, drawn from the same MoSPI monitoring system, and finds time and cost overruns to be common and to be explained partly by contractual and institutional failures; like most of this literature, it explains overruns after the fact rather than predicting them on held-out projects. The study closest to our data is that of Andri\'{c} et al.\ \cite{andric2024}, who analyze 138 completed infrastructure projects in South Asia, 108 from Asian Development Bank completion reports and 30 from MoSPI publications. They model cost growth in percent, computed from the final cost, as a function of project size, implementation period, and time overrun, with linear, quadratic, and random forest regression; the paper describes no held-out evaluation. We differ in four respects: our target is a class rather than a percentage; we use only variables known at approval, whereas time overrun is observable only late in a project; our sample comprises 1,817 mostly ongoing projects with an estimated rather than a final cost; and we judge models on projects they have not seen. In \cite{andric2024}, 37\% of the completed projects overran and 59\% underran their budget, whereas our official estimates show 25\% overruns and 5\% underruns (94 of 1,816). Final costs and estimates for ongoing projects are not directly comparable.
+
+\textbf{Gap.} To our knowledge, no prior study evaluates classifiers restricted to approval-stage information on held-out projects at this scale, or shows how the evaluation design -- random, chronological, or by region -- changes their apparent accuracy.
+
+\section{Dataset}\label{sec:data}
+The data come from the Flash Report on Central Sector Infrastructure Projects Costing Rs.~150 Crore and Above (May 2024 edition) \cite{mospi2024}, published monthly by India's Ministry of Statistics and Programme Implementation (MoSPI) under the Government Open Data License -- India. Its central table lists 1,817 projects, 458 of them with a cost overrun, the same counts the Ministry reported to Parliament for this edition \cite{rajyasabha2024}, across all sectors (railways, roads, power, petroleum, telecommunications, among others). For each project it gives the sector, state, date of approval, originally approved cost, latest anticipated (i.e., currently expected final) cost, original and revised planned commissioning dates, and cumulative expenditure to date.
+
+\textbf{Prediction Target.} The target is binary: whether a project's anticipated cost exceeds its originally approved cost. Roughly one quarter of the projects meet this condition (458 of 1,816, Table~\ref{tab:audit})\footnote{Denominators: the report lists 1,817 projects; 1,816 have both an original and an anticipated cost (project 1013 has none); 1,815 have both costs and an approval date and enter all models.}, so a majority-class baseline already reaches about 75\% accuracy.
+
+\textbf{What the Label Measures.} Section~\ref{sec:limits} shows that the anticipated cost is an official estimate that changes mainly when a revision is filed. On the full panel, the label therefore records \emph{whether a cost increase has been officially recorded by May 2024}, not what a project will finally cost. Only 150 near-complete projects carry a label based on money actually spent. We state results for the first label as predictions of a recorded revision throughout, and use the second as a cross-check.
+
+\textbf{Comparison with Megaprojects.} The overrun rate sits far below the nine in ten reported for megaprojects \cite{flyvbjerg2014}, and the gap is instructive rather than contradictory. The reporting threshold of Rs.~150 crore (roughly USD 18 million) admits many projects far smaller than megaprojects; a large share of the panel is under construction, so overruns yet to occur have not been recorded; and the anticipated cost is an official estimate, not money spent. Restricting the panel to projects that have already spent at least 95\% of their expected budget, and measuring against expenditure, raises the rate to roughly 70\%, much closer to the published figures. Our figures are also nominal, not real.
+
+\textbf{Exposure Time.} The label records status at a fixed reporting date, so a project approved long ago has had more time to be revised than a recent one. Fig.~\ref{fig:year} shows the consequence: the overrun share falls from 75\% for projects approved by 2012 to 4\% for those approved in 2023. Approval year is one of our features, so a model can partly score well by learning a project's age. Survivorship adds to this effect: completed projects leave the report's list of ongoing projects, so the old projects that remain are those still open long after approval, which are more likely to be troubled. The high overrun share among projects approved by 2012 therefore reflects both longer exposure and this selection, and approval year captures both. In the terms of survival analysis, the outcome is right-censored: for an open project we only know that no revision has been recorded so far, which methods for incomplete observations such as the Kaplan--Meier estimator are built to handle \cite{kaplan1958}. Our classifiers instead treat the status at the report date as the label, and the evaluation designs below are chosen to expose how much this matters.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_overrun_by_year.pdf}
+\caption{Share of projects with an overrun by estimate per approval year. Numbers above the bars are project counts; they sum to 1,815, the projects with both costs and an approval date (of 1,817 in the report: project 1013 has no cost and one project no approval date). Approvals up to 2012 are pooled. *2024 covers January to May only, the months before the report date.}
+\label{fig:year}
+\end{figure}
+
+\section{Data Preparation}\label{sec:prep}
+\textbf{Extraction.} Annexure XVIII (PDF pages 466--574) is printed without cell borders. We read every word with its page coordinates, group words into lines by their height, and assign each word to a column by its horizontal position (Algorithm~\ref{alg:pipeline}). A new project begins wherever a serial number appears in the first column; the lines below it are attached to that project. Two columns hold several values at once, a plain number followed by one in (parentheses) and one in [brackets]: original, revised, and anticipated cost, and expenditure, cost overrun, and time overrun. The script sorts them by bracket type rather than by order, because for some projects the cost line is printed one line lower. The script returns all 1,817 projects, matching the report's total; two rows (serial numbers 175 and 1353) lack a serial number and name in the report itself and are kept as unnamed projects. This one-time step uses Python (pdfplumber); everything after it is in R.
+
+\begin{algorithm}[t]
+\SetArgSty{textrm}\DontPrintSemicolon
+\SetKwInput{StageA}{Stage 1 (Python)}\SetKwInput{StageB}{Stage 2 (R)}
+\caption{Building the project table}\label{alg:pipeline}
+\KwIn{Annexure XVIII (PDF pages 466--574)}
+\KwOut{one row per project, with labels and features}
+\StageA{read the PDF}
+\ForEach{line of the table}{
+  \lIf{line is bold}{set current state or sector}
+  \lElseIf{line starts a project}{open a new row}
+  \lElse{add text and values to current row}
+}
+split cost and expenditure cells by bracket type\;
+\StageB{clean and label}
+convert dates and costs to numbers\;
+check: anticipated $-$ original $=$ printed overrun\;
+compute planned duration, cost per month, both labels\;
+\end{algorithm}
+
+\textbf{Cleaning and Validation.} A first version mistook wrapped project names in capital letters for state headings and gave 1,602 projects a wrong state. The final version accepts a line as a heading only when it is printed in bold and checks every state heading against a list of Indian states and union territories, leaving 33 clean values (including ``multi state'') and 21 sectors. As a check, we computed the anticipated minus the original cost for every project and compared it with the overrun printed in the report: all 1,815 projects with a printed overrun match exactly. Of the 1,816 projects with both costs, only project 394 has no printed overrun; its two costs are equal, so its overrun is zero. The code and data are described in the Code and Data Availability section at the end.
+
+\section{Label Audit}\label{sec:limits}
+Before training any model, we audited what the label actually measures (Table~\ref{tab:audit}).
+
+\begin{table}[t]
+\caption{Audit of the overrun label (full panel, May 2024)}
+\label{tab:audit}
+\centering
+\small
+\begin{tabular}{L{5.3cm}rr}
+\toprule
+\textbf{Finding} & \textbf{n} & \textbf{Share}\\
+\midrule
+\multicolumn{3}{l}{\emph{What the label records}}\\
+Overrun by estimate & 1,816 & 25\%\\
+Anticipated $=$ original & 1,816 & 70\%\\
+Revised cost printed & 1,817 & 24\%\\
+Original date $\leq$ 2022, still no overrun & 674 & 61\%\\
+Zero expenditure & 1,817 & 6\%\\
+\midrule
+\multicolumn{3}{l}{\emph{Overrun share by budget spent}}\\
+$\geq$95\% spent: by estimate / spending & 150 & 41\% / \textbf{69\%}\\
+$\geq$90\% spent: by estimate / spending & 225 & 43\% / \textbf{58\%}\\
+$<$50\% spent: by estimate & 970 & 17\%\\
+$\geq$95\% spent, no revision: by spending & 83 & \textbf{52\%}\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{The label records filing a revision.} For 70\% of the projects the anticipated cost equals the original cost, and a formally revised cost is printed for only 24\%. Of the 674 projects with cost data whose original commissioning date lies in 2022 or earlier, 411 still show no overrun, and 110 projects report no expenditure at all, 39 of them approved in 2019 or earlier. A project can be late and still carry its original cost in the official record, so ``no overrun'' often means only that no revision has been filed (yet).
+
+\textbf{Estimate and spending disagree.} Among near-complete projects (at least 95\% of the expected budget spent), the official estimate gives an overrun share of 41.3\%, whereas comparing actual expenditure with the original cost gives 69.3\%. Part of this gap is mechanical: a project that has spent 95\% of an anticipated cost more than 5\% above the original has necessarily spent more than the original. A cleaner check uses the 83 near-complete projects \emph{without} any revision: 43 of them (52\%) have already spent more than their original cost, and thus more than the official estimate itself. For these projects the estimate lags behind spending, which is consistent with the incentive to understate cost that Flyvbjerg describes \cite{flyvbjerg2014}, although our data cannot show the cause.
+
+\textbf{Project stage matters.} By estimate, 17.0\% of the projects that have spent less than half of the budget show an overrun, against 42.7\% of those that have used up at least 90\%. A project's label thus depends partly on how far it has progressed, the censoring problem described in Section~\ref{sec:data}.
+
+\textbf{Other gaps.} The report's list of completed projects has no approval date, so planned duration cannot be computed there and the list cannot serve as an independent check. The Rs.~150 crore threshold appears to apply to the current estimate: the smallest anticipated cost is exactly 150.0, and four projects entered with a lower original cost, so projects that stay below the threshold are absent. The four projects with an original cost below Rs.~150 crore are in the report only because their cost was revised upward, so all four are overruns by construction; removing them changes test-set ROC-AUC by at most 0.010 on the random split and 0.024 on the chronological split. Planned duration cannot be computed for 37 of the 1,817 projects (36 of the 1,815 used in the models). Twelve of the 458 overruns are smaller than 0.1\% of the original cost. We keep them, because the label records whether any increase was filed, but relabeling them as ``no overrun'' changes test-set ROC-AUC by at most 0.016 on the random split and by at most 0.028 on the chronological split, where 3 of the 34 test overruns are among them; no conclusion changes.
+
+\section{Exploratory Analysis}\label{sec:eda}
+Table~\ref{tab:desc} compares projects with and without a recorded overrun. Overrun projects are larger (median original cost Rs.~765 vs.\ 511 crore) and planned to take longer (45 vs.\ 36 months), but they were also approved earlier (median 2017 vs.\ 2021) and have spent more of their budget (65\% vs.\ 41\%). The last two differences are the exposure effect of Fig.~\ref{fig:year} again: older projects have had more time to be revised.
+
+\begin{table}[t]
+\caption{Medians by label (1,815 projects)}
+\label{tab:desc}
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lrrrrr}
+\toprule
+ & n & Cost & Duration & Approval & Spent\\
+\midrule
+Overrun & 458 & 765 & 45 & 2017 & 65\%\\
+No overrun & 1,357 & 511 & 36 & 2021 & 41\%\\
+All & 1,815 & 570 & 37 & 2020 & 46\%\\
+\bottomrule
+\end{tabular}
+
+\vspace{2pt}
+\parbox{\columnwidth}{\footnotesize Cost: original cost, Rs.\ crore. Duration: planned, months (missing for 36 of 1,815). Spent: expenditure as share of anticipated cost.}
+\end{table}
+
+Fig.~\ref{fig:costdur} shows the overrun share by quintile of original cost and planned duration. It rises from 20\% in the lowest cost quintile (up to Rs.~277 crore) to 37\% in the highest (above Rs.~1,434 crore), and from 15\% for the shortest planned durations (up to 24 months) to 40\% for the longest (above 60 months). Both patterns agree with the megaproject literature \cite{flyvbjerg2014}, but planned duration also correlates with how long a project stays open to revision, so the data cannot separate risk from exposure here either.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_cost_duration.pdf}
+\caption{Overrun share by quintile of original cost (left) and planned duration (right), 1,815 projects (duration: 1,779).}
+\label{fig:costdur}
+\end{figure}
+
+Sectors differ more than any other variable (Fig.~\ref{fig:sector}). Roads dominate the panel with 1,059 of 1,815 projects and an overrun share of 20\%, so any model is largely a model of road projects. Railways stand out with 58\% overruns, coal with 7\%. Sectors with fewer than 20 projects (12 of 21, together 54 projects) are omitted from the figure only; the models pool sectors and states with fewer than ten training projects (Section~\ref{sec:approach}).
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_sector.pdf}
+\caption{Overrun share by sector, sectors with at least 20 projects; numbers are project counts. Dotted line: overall share (25\%).}
+\label{fig:sector}
+\end{figure}
+
+\section{Methods}\label{sec:approach}
+\textbf{Features.} We restrict the features to variables known when a project is approved (Table~\ref{tab:features}). We exclude the later cost figures, cumulative expenditure, both later commissioning dates, and the time overrun, since these are observed only once construction is underway and would leak the outcome. The anticipated cost and the expenditure serve only to select rows and to build the labels.
+
+\begin{table}[t]
+\caption{Variables used as features}
+\label{tab:features}
+\centering
+\small
+\begin{tabular}{L{3.6cm}L{4.3cm}}
+\toprule
+\textbf{Variable} & \textbf{Definition}\\
+\midrule
+\var{original\_cost} & original approved cost, Rs.\ crore (log)\\
+\var{sector} & section heading of the report, 21 values\\
+\var{state} & state heading of the report, rough regional proxy\\
+\var{approval\_year} & year of sanction\\
+\var{planned\_duration} & original commissioning date minus approval date, in months (log)\\
+\var{cost\_per\_month} & original cost divided by planned duration (log)\\
+\var{sector\_overrun\_rate} & overrun share of the sector, out of fold, training data only\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Labels.} \var{label\_anticipated} is true if the anticipated cost exceeds the original cost and is available for the full panel. \var{label\_spent} is true if cumulative expenditure exceeds the original cost; it is used only on the near-complete subset ($\geq$95\% of the anticipated cost spent, $n=150$).
+
+\textbf{Sector Overrun Rate.} This feature proxies how reliably costs are estimated in a sector. It is computed from training data only, inside every fit, in the same way as cross-validation: the training projects are split into five folds, and each project receives the overrun share of its sector in the other four folds, so its own label never enters its value. Evaluation projects receive the share of their sector in the full training set. An earlier version of our design used leave-one-out instead; we dropped it, because leaving out a project's own label lowers its value exactly when the project overran, a pattern that flexible models can exploit.
+
+\textbf{Preprocessing and Models.} All six classifiers share one preprocessing step, fitted on the training rows only: costs, durations, and cost per month are log-transformed; missing durations are median-imputed with a flag; sectors and states with fewer than ten training projects are pooled. For KNN and LDA, numeric inputs are standardized and sector and state enter as indicator columns; logistic regression, naive Bayes, the decision tree, and the random forest use sector and state as factors. Logistic regression omits cost per month, which is a linear combination of log cost and log duration. For KNN, indicator columns enter the distance unscaled, so a different sector or state adds one or two units to the squared distance, as much as a difference of one to 1.4 standard deviations in a numeric feature; we do not reweight them. No model is reweighted for the class imbalance; instead, the classification threshold is moved (Section~\ref{sec:experiments}).
+
+\textbf{The Six Classifiers.} The six classifiers span the bias--variance range covered in the course, from rigid linear boundaries (logistic regression, LDA) through a generative model with a strong independence assumption (naive Bayes) to flexible, nonparametric methods (KNN, decision tree, random forest), so a gap between them shows whether nonlinear structure in approval-stage data matters. Logistic regression models the log-odds of an overrun as a linear function of the features. Linear discriminant analysis (LDA) models the features in each class as normally distributed with a shared covariance matrix and classifies with Bayes' theorem, which also yields a linear boundary. KNN predicts the overrun share among the $k$ most similar training projects in the standardized feature space. Naive Bayes multiplies per-feature class likelihoods under the assumption that features are independent given the class (Gaussian for numeric features). The decision tree splits the data repeatedly on single features (minimum leaf size 10), and the random forest averages 500 trees grown on bootstrap samples with a random subset of $m_{\text{try}}$ features at each split, which reduces the variance of a single tree.
+
+\textbf{Tuning.} Hyperparameters are chosen by ROC-AUC on validation data: $k\in\{5,15,25,45\}$ for KNN, the complexity parameter $\in\{0.002,0.005,0.01,0.02,0.05\}$ for the tree, and $m_{\text{try}}\in\{2,3,5\}$ for the forest; logistic regression, LDA, and naive Bayes have none. The classification threshold is then set to maximize F1 on the same validation data. The test set is never used to select hyperparameters, thresholds, or decision rules (Algorithm~\ref{alg:eval}); the ablation and sensitivity analyses reuse it for reporting only.
+
+\begin{algorithm}[t]
+\SetArgSty{textrm}\DontPrintSemicolon
+\caption{Evaluation protocol (per model and split)}\label{alg:eval}
+\KwIn{training set $T$, test set $S$, hyperparameter grid $G$}
+\eIf{random split}{validation = stratified 5-fold CV inside $T$\;}{fit on $T$ approved before 2021, validate on $T$ from 2021\;}
+\ForEach{$g \in G$}{preprocess and fit on fit part, predict validation part\;}
+$g^\ast \leftarrow$ highest validation ROC-AUC\;
+threshold $\leftarrow$ maximizes validation F1 for $g^\ast$\;
+preprocess and refit with $g^\ast$ on all of $T$\;
+predict $S$ once; bootstrap $S$ 1,000 times for intervals\;
+\end{algorithm}
+
+\section{Experiments and Results}\label{sec:experiments}
+\subsection{Splits and Baseline}
+\textbf{Random split.} A stratified 80/20 split gives 1,452 training and 363 test projects (25\% overruns in both). Validation uses stratified 5-fold cross-validation inside the training set.
+
+\textbf{Chronological split.} We sort projects by approval date and train on the oldest 1,452 (80\%), approved up to February 2022, and test on the 363 newest, approved from March 2022 to 2024. We train on the oldest rather than the newest 80\%, so that the model always predicts forward in time, and keep the same 1,452/363 sizes as the random split so that the two splits differ only in how projects are assigned. The overrun share falls from 29.2\% in training to 9.4\% in the test set, which holds only 34 overruns. To set the threshold for these lower base rates without touching the test years, we fit on projects approved before 2021 and tune on the 426 training projects approved from 2021 onward (55 overruns), then refit on the full training set.
+
+\textbf{Baseline and Criterion.} The majority class always predicts ``no overrun''. Its accuracy equals the share of non-overruns (0.747 and 0.906), its recall is 0, its precision is undefined because it never predicts an overrun, and its ROC-AUC is 0.5 by construction. Since the baseline's precision is undefined, we use the following criterion, fixed before any model was run: a model is useful if its recall is above zero and its precision is above the overrun share (0.253 and 0.094), the precision of flagging projects at random.
+
+\begin{table}[t]
+\caption{Test-set results, all features, tuned threshold}
+\label{tab:main}
+\centering
+\small
+\setlength{\tabcolsep}{3.6pt}
+\begin{tabular}{llccccc}
+\toprule
+Split & Model & Acc. & Prec. & Rec. & F1 & ROC-AUC\\
+\midrule
+Random & Majority & .747 & n/a & .000 & n/a & .500\\
+ & Logistic & .727 & .472 & .652 & .548 & .789\\
+ & LDA & .691 & .437 & .750 & .552 & .805\\
+ & KNN & .667 & .425 & \textbf{.891} & .575 & .808\\
+ & Naive Bayes & .680 & .423 & .717 & .532 & .756\\
+ & Tree & .758 & .519 & .587 & .551 & .766\\
+ & Rand.\ forest & \textbf{.777} & \textbf{.556} & .598 & \textbf{.576} & \textbf{.827}\\
+\midrule
+Time & Majority & .906 & n/a & .000 & n/a & .500\\
+ & Logistic & .680 & .113 & .353 & .171 & .644\\
+ & LDA & .658 & .148 & .559 & .235 & .656\\
+ & KNN & .620 & .153 & \textbf{.676} & .250 & .653\\
+ & Naive Bayes & .617 & .138 & .588 & .223 & .668\\
+ & Tree & .906 & n/a & .000 & n/a & .500\\
+ & Rand.\ forest & \textbf{.813} & \textbf{.242} & .471 & \textbf{.320} & \textbf{.715}\\
+\bottomrule
+\end{tabular}
+
+\vspace{2pt}
+\parbox{\columnwidth}{\footnotesize Random: stratified 80/20. Time: oldest 80\% train, approvals from 3/2022 test (34 overruns). ROC-AUC: area under the ROC curve. n/a: undefined, the model never predicts an overrun. Bold: best model per split, excluding the baseline and the tree on the time split, which both predict no overrun.}
+\end{table}
+
+\subsection{Main Comparison}
+Table~\ref{tab:main} and Fig.~\ref{fig:models} summarize the test results. On the random split, all six models clear the baseline. The random forest is best on ROC-AUC (0.827, 95\% bootstrap interval 0.785--0.866), accuracy, precision, and F1, followed by KNN and LDA (0.81); logistic regression reaches 0.789 and naive Bayes is weakest (0.756). KNN finds the most overruns (recall 0.89) at the lowest precision. Overlapping intervals alone are not a test, so we bootstrap the paired difference in ROC-AUC on the same 1,000 resamples. The random forest's lead over LDA is 0.021 (95\% interval $-0.018$ to 0.062) and over KNN 0.019 ($-0.014$ to 0.054); on the chronological split it is 0.059 ($-0.008$ to 0.131) and 0.062 ($-0.019$ to 0.139). No interval excludes zero, so the forest's lead is not established.
+
+On the chronological split, every model loses ground: ROC-AUC lies between 0.64 and 0.72 for five of the six models, with intervals about 0.2 wide because the test set holds only 34 overruns. The random forest again leads on ROC-AUC (0.715, 0.615--0.809), precision (0.242, about two and a half times the overrun share), and F1. The decision tree fails: all 363 test projects end up in the same leaf, so it assigns them one common probability (ROC-AUC 0.5) and, at the tuned threshold, predicts no overrun at all. Its splits on approval year place every project approved after the training years together; without approval year it reaches 0.57 (Table~\ref{tab:ablation}). Five of six models meet the usefulness criterion on this split; the tree does not.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_models.pdf}
+\caption{Test-set ROC-AUC with 95\% bootstrap intervals (1,000 resamples). Open circles: random split; filled: chronological split. Dotted line: ROC-AUC of 0.5, the value of random guessing and of the majority baseline.}
+\label{fig:models}
+\end{figure}
+
+\subsection{Threshold Choice}
+At the default threshold of 0.5, models trained on 29\% overruns rarely flag a project once the true rate is 9\%: on the chronological split, logistic regression flags a single project and LDA seven, none of them an overrun (precision and recall 0), and the random forest finds 5 of 34 (recall 0.147). With the threshold tuned on the 2021 block, recall rises to 0.353 for logistic regression, 0.559 for LDA, and 0.471 for the random forest, at a precision of 0.11 to 0.24 (Table~\ref{tab:hp}). Precision stays low in absolute terms because overruns are rare in the test years; the threshold is a decision about how many false alarms a reviewer accepts per overrun found, not a property of the model. Table~\ref{tab:cm} makes this concrete for the random forest: on the random split it raises 0.8 false alarms per overrun found, on the chronological split 3.1. The threshold is tuned on a model fitted to the pre-2021 projects (36\% overruns) but applied to the refit on all training projects (29\%), whose probabilities are on a slightly different scale. Applied to the pre-2021 model itself, it gives higher recall but lower precision and ROC-AUC (random forest: recall 0.706, precision 0.111, ROC-AUC 0.601, against 0.471, 0.242, and 0.715 for the refit), so we report the refit. Naive Bayes needs a very low threshold because the independence assumption tends to push its probabilities toward 0 and 1.
+
+\begin{table}[t]
+\caption{Selected hyperparameters and thresholds; chronological split: precision (P) and recall (R) at the default threshold 0.5 and at the tuned threshold}
+\label{tab:hp}
+\centering
+\small
+\setlength{\tabcolsep}{2.4pt}
+\begin{tabular}{lcccccc}
+\toprule
+ & \multicolumn{2}{c}{Random} & \multicolumn{4}{c}{Chronological}\\
+\cmidrule(lr){2-3}\cmidrule(lr){4-7}
+Model & Setting & Thr. & Setting & P/R (0.5) & Thr. & P/R (tuned)\\
+\midrule
+Logistic & -- & .25 & -- & .00/.00 & .19 & .11/.35\\
+LDA & -- & .16 & -- & .00/.00 & .15 & .15/.56\\
+KNN & $k$=15 & .20 & $k$=25 & .16/.09 & .32 & .15/.68\\
+Naive B. & -- & .03 & -- & .24/.41 & .07 & .14/.59\\
+Tree & .005 & .22 & .01 & --/.00 & .28 & --/.00\\
+R.\ forest & 3 & .44 & 2 & .23/.15 & .35 & .24/.47\\
+\bottomrule
+\end{tabular}
+
+\vspace{2pt}
+\parbox{\columnwidth}{\footnotesize Setting: tree complexity parameter; forest $m_{\text{try}}$. Thr.: threshold maximizing validation F1. --: no project flagged, so precision is undefined; .00: projects flagged, none of them an overrun.}
+\end{table}
+
+\begin{table}[t]
+\caption{Confusion matrices of the random forest at the tuned threshold (test sets)}
+\label{tab:cm}
+\centering
+\small
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{llcc}
+\toprule
+ & & \multicolumn{2}{c}{Predicted}\\
+\cmidrule(lr){3-4}
+Split & True & No overrun & Overrun\\
+\midrule
+Random (thr.\ 0.44) & No overrun & 227 & 44\\
+ & Overrun & 37 & 55\\
+\midrule
+Chronological (thr.\ 0.35) & No overrun & 279 & 50\\
+ & Overrun & 18 & 16\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Why the Chronological Split Scores Lower}
+ROC-AUC does not depend on the overrun share, so the fall from 29\% to 9\% overruns explains the drop in precision, not the drop in ROC-AUC. To test whether projects approved since 2022 are simply harder to rank, we score the random-split models on those of their own test projects approved from March 2022 (86 projects, 10 overruns). There, the random forest reaches 0.871, LDA 0.816, KNN 0.822, and logistic regression 0.803, against 0.715, 0.656, 0.653, and 0.644 on the chronological split. Recent projects are therefore not harder in themselves. The difference is that the random split trains on other projects from the same years, whereas the chronological split has never seen a project approved after February 2022. With only 10 overruns these values are very uncertain, but they show that the two splits differ in more than the test period.
+
+\subsection{Ablation of the Strongest Features}
+Table~\ref{tab:ablation} repeats each model without approval year, without the sector overrun rate, and without both. On the random split, dropping approval year lowers ROC-AUC by 0.05--0.07 for five of the six models (naive Bayes: 0.02); between 0.71 and 0.77 remains. Approval year thus does part of the work, consistent with the exposure effect in Fig.~\ref{fig:year}, but not all of it. Dropping the sector overrun rate changes almost nothing, because sector also enters as a category; the rate mainly compresses this information. On the chronological split, approval year does not help most models: logistic regression, LDA, naive Bayes, and the tree improve without it. Only the random forest clearly loses (0.715 to 0.611). Since all test projects are newer than all training projects, a feature that encodes age cannot transfer its training-set pattern.
+
+\begin{table}[t]
+\caption{Ablation: test-set ROC-AUC}
+\label{tab:ablation}
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{llcccc}
+\toprule
+Split & Model & All & $-$Year & $-$Rate & $-$Both\\
+\midrule
+Random & Logistic & .789 & .720 & .788 & .719\\
+ & LDA & .805 & .738 & .802 & .737\\
+ & KNN & .808 & .744 & .812 & .748\\
+ & Naive Bayes & .756 & .737 & .759 & .742\\
+ & Tree & .766 & .709 & .763 & .709\\
+ & Rand.\ forest & .827 & .774 & .828 & .767\\
+\midrule
+Time & Logistic & .644 & .672 & .641 & .673\\
+ & LDA & .656 & .675 & .657 & .677\\
+ & KNN & .653 & .640 & .634 & .637\\
+ & Naive Bayes & .668 & .685 & .653 & .675\\
+ & Tree & .500 & .570 & .500 & .573\\
+ & Rand.\ forest & .715 & .611 & .692 & .610\\
+\bottomrule
+\end{tabular}
+
+\vspace{2pt}
+\parbox{\columnwidth}{\footnotesize $-$Year: without approval year; $-$Rate: without sector overrun rate. Each variant is re-tuned.}
+\end{table}
+
+\subsection{Within Approval-Year Cohorts}
+If the models had learned only a project's age, their ROC-AUC inside a cohort of similar approval years would fall to about 0.5. We therefore split the random-split test set into three cohorts: approved up to 2016 (70 projects, 53\% overruns), 2017--2019 (102, 26\%), and 2020--2024 (191, 15\%). Within cohorts, ROC-AUC stays between 0.59 and 0.85 for all models (Table~\ref{tab:cohort}); the random forest reaches 0.73, 0.70, and 0.85, and still 0.71, 0.66, and 0.80 without approval year. Each cohort holds only 27 to 37 overruns, so single values are uncertain, but the pattern is consistent: the models also rank projects within a cohort, not only across cohorts.
+
+\begin{table}[t]
+\caption{ROC-AUC within approval-year cohorts (random-split test set)}
+\label{tab:cohort}
+\centering
+\small
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{lccc}
+\toprule
+Approval year & up to 2016 & 2017--2019 & 2020--2024\\
+Test projects (overruns) & 70 (37) & 102 (27) & 191 (28)\\
+\midrule
+\multicolumn{4}{l}{\emph{All features}}\\
+Logistic & .725 & .692 & .793\\
+LDA & .785 & .653 & .794\\
+KNN & .782 & .686 & .807\\
+Naive Bayes & .717 & .608 & .710\\
+Tree & .702 & .587 & .706\\
+Random forest & .725 & .696 & .851\\
+\midrule
+\multicolumn{4}{l}{\emph{Without approval year}}\\
+Logistic & .675 & .661 & .757\\
+LDA & .723 & .627 & .759\\
+KNN & .703 & .624 & .717\\
+Naive Bayes & .667 & .610 & .720\\
+Tree & .717 & .579 & .727\\
+Random forest & .712 & .659 & .801\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Three-Class Results}
+A yes/no answer treats a 2\% and a 60\% overrun alike. As an extension, we split overruns at the median overrun percentage of the training overruns, 28.7\%, fixed before any model was fit: no overrun, small ($\leq$28.7\%), and large overrun. On the random split this gives 1,086/183/183 training and 271/50/42 test projects. The models reuse the hyperparameters selected for the binary task; logistic regression becomes multinomial. Because three quarters of the projects have no overrun, the most probable class is rarely ``small''. We therefore compare two decision rules with 5-fold cross-validation inside the training set, before touching the test set: the plain rule, which predicts the most probable class, and Bayes' rule with equal prior probabilities, which divides each class probability by the class's training share and predicts the largest result. In cross-validation, the plain rule recalls only 0.5\% to 8\% of the small overruns, and the equal-prior rule raises the macro-F1 of all six models (mean 0.514 against 0.477). We therefore use the equal-prior rule and predict the test set once. Models are compared by macro-F1, the average of the three class-wise F1 scores, so that the small classes count as much as the large one.
+
+\begin{table}[t]
+\caption{Three classes, random-split test set}
+\label{tab:three}
+\centering
+\small
+\setlength{\tabcolsep}{3.3pt}
+\begin{tabular}{lcccccc}
+\toprule
+ & & \multicolumn{3}{c}{Recall} & Prec. & \\
+\cmidrule(lr){3-5}
+Model & Acc. & None & Small & Large & Large & Macro-F1 (95\%)\\
+\midrule
+Majority & .747 & 1.00 & .00 & .00 & n/a & .285\\
+Logistic & .609 & .64 & .52 & .52 & .34 & .498 (.44--.56)\\
+LDA & .678 & .73 & .48 & .57 & .43 & \textbf{.550} (.49--.61)\\
+KNN & .606 & .62 & .50 & .62 & .39 & .510 (.46--.57)\\
+Naive B. & .700 & .81 & .18 & .60 & .42 & .505 (.44--.57)\\
+Tree & .678 & .78 & .28 & .52 & .44 & .510 (.45--.57)\\
+R.\ forest & .631 & .64 & .62 & .62 & .36 & .536 (.48--.59)\\
+\bottomrule
+\end{tabular}
+
+\vspace{2pt}
+\parbox{\columnwidth}{\footnotesize Test: 271 none, 50 small ($\leq$28.7\%), 42 large overruns. Prediction: Bayes' rule with equal priors, chosen by cross-validation on the training set. Interval: 1,000 bootstrap resamples.}
+\end{table}
+
+All six models beat the majority class on macro-F1 (0.285), with LDA (0.550) and the random forest (0.536) highest and overlapping intervals (Table~\ref{tab:three}). Large overruns are found more reliably than small ones: every model recalls 52--62\% of them, whereas naive Bayes and the tree recall only 18\% and 28\% of the small overruns. Errors fall mostly into neighboring classes: of the 42 large overruns, the random forest labels 26 as large, 11 as small, and 5 as none, while 34 of the 271 projects without an overrun are flagged as large. Without approval year, with the same rule and settings, macro-F1 falls to 0.46--0.52; naive Bayes is the only model that does not lose (0.517).
+
+\subsection{Variable Importance}
+In an unweighted logistic regression on the chronological training set, each later approval year is associated with about 21\% lower odds of a recorded overrun (odds ratio 0.79, $p<0.001$), which mainly reflects shorter exposure to revision. The random forest offers two importance measures: the mean decrease in Gini index, and the permutation importance, the scaled drop in accuracy when one variable's values are shuffled. The Gini measure favors variables with many possible split points, such as the 33-level state factor. Both measures nevertheless rank state first and approval year second; under permutation, sector moves from seventh to third place, ahead of cost, the sector rate, planned duration, and cost per month.
+
+\subsection{Unseen States}
+State is the most important variable of the random forest, and projects in the same state may share contractors, terrain, and administration. A model that has seen other projects from the same state may therefore look better than it would in a new region. We split the 33 state headings (including ``multi state'') into five groups of 360--366 projects each (5--8 states per group, overrun shares 19--35\%) and run a cross-validation in which every group serves once as the test set, so each model is tested only on states it has never seen. Inside each training part, hyperparameters and threshold are tuned by an inner cross-validation that is grouped by state as well, leaving out one of the four training groups at a time. For comparison, the same protocol runs with ordinary stratified 5-fold cross-validation. Table~\ref{tab:state} reports the mean ROC-AUC over the five test folds with its range.
+
+\begin{table}[t]
+\caption{Ordinary vs.\ state-grouped 5-fold CV: ROC-AUC, mean over the five test folds (range)}
+\label{tab:state}
+\centering
+\small
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{lccc}
+\toprule
+Model & Ordinary CV & Unseen states & $\Delta$\\
+\midrule
+\multicolumn{4}{l}{\emph{All features}}\\
+Logistic & .793 (.767--.819) & .774 (.722--.845) & $-$.019\\
+LDA & .798 (.761--.839) & .777 (.719--.842) & $-$.021\\
+KNN & .796 (.748--.844) & .763 (.721--.825) & $-$.033\\
+Naive Bayes & .759 (.714--.830) & .736 (.662--.814) & $-$.023\\
+Tree & .755 (.670--.798) & .694 (.626--.818) & $-$.061\\
+Random forest & .820 (.779--.879) & .762 (.700--.827) & $-$.058\\
+\midrule
+\multicolumn{4}{l}{\emph{Without approval year}}\\
+Logistic & .734 (.686--.755) & .702 (.650--.784) & $-$.032\\
+LDA & .743 (.690--.772) & .708 (.651--.805) & $-$.035\\
+KNN & .731 (.689--.769) & .706 (.651--.784) & $-$.025\\
+Naive Bayes & .741 (.711--.797) & .715 (.644--.797) & $-$.026\\
+Tree & .687 (.641--.762) & .594 (.509--.664) & $-$.093\\
+Random forest & .748 (.714--.805) & .696 (.642--.782) & $-$.052\\
+\bottomrule
+\end{tabular}
+
+\vspace{2pt}
+\parbox{\columnwidth}{\footnotesize Unseen states: test states never seen in training or tuning. $\Delta$: difference of the means.}
+\end{table}
+
+On unseen states every model loses ROC-AUC, by about 0.02 for logistic regression, LDA, and naive Bayes, 0.03 for KNN, and 0.06 for the tree and the random forest. The two linear models are now the best (0.77--0.78), while the random forest drops from 0.82 to 0.76: part of what the flexible models learn is specific to the states they were trained on. Without approval year, between 0.59 (tree) and 0.72 (naive Bayes) remains on unseen states. The ranges show that the folds differ considerably, since each holds a different set of states, so single values are uncertain. A new region is harder to rank than a familiar one, but the signal does not disappear.
+
+\subsection{Error Analysis}
+Table~\ref{tab:err} breaks down the random forest's errors on the random-split test set for the sectors and states with at least 20 test projects. The forest finds 77\% of the railway overruns but ranks railway projects less well among themselves (ROC-AUC 0.67, 45 projects): much of its signal for railways appears to come from the sector itself. Road projects, the bulk of the panel, are ranked well (0.84), yet at the tuned threshold only about half of their overruns are found. Coal projects rarely overrun (1 of 23), and the forest raises no alarm there. The state rows rest on 20 to 49 projects with 2 to 10 overruns each and are too small to interpret beyond showing no state where the forest fails outright.
+
+\begin{table}[t]
+\caption{Error analysis of the random forest, random-split test set, tuned threshold}
+\label{tab:err}
+\centering
+\small
+\setlength{\tabcolsep}{2.5pt}
+\begin{tabular}{lccccc}
+\toprule
+Group & Projects & Overruns & Found & False al. & ROC-AUC\\
+\midrule
+\multicolumn{6}{l}{\emph{Sector}}\\
+Roads & 219 & 44 & 23 & 20 & .842\\
+Railways & 45 & 26 & 20 & 10 & .671\\
+Coal & 23 & 1 & 0 & 0 & --\\
+\midrule
+\multicolumn{6}{l}{\emph{State}}\\
+Maharashtra & 49 & 2 & 1 & 5 & --\\
+Uttar Pradesh & 26 & 10 & 6 & 3 & .819\\
+Andhra Pradesh & 20 & 7 & 5 & 0 & .967\\
+\bottomrule
+\end{tabular}
+
+\vspace{2pt}
+\parbox{\columnwidth}{\footnotesize Groups with at least 20 test projects. Found: overruns flagged. False al.: false alarms. --: fewer than three overruns, ROC-AUC not meaningful.}
+\end{table}
+
+\subsection{Near-Complete Cross-Check}
+On the 150 near-complete projects the label rests on spending, every project has had full time to overrun, and 69.3\% are overruns, so the majority class flips to ``overrun''. We use 20 repetitions of stratified 5-fold cross-validation and tune the hyperparameters inside the subset: within each outer training part, an inner 5-fold cross-validation picks $k$, the complexity parameter, or $m_{\text{try}}$ by ROC-AUC, so the held-out fold never informs the choice. ROC-AUC ranges from 0.62 (tree) to 0.73 (logistic regression), against 0.5 for the baseline (Table~\ref{tab:nc}). Here the sector overrun rate is built from the spending label, inside each fold. Without approval year, ROC-AUC drops by at most 0.026. At a threshold of 0.5, however, no model beats the majority class on F1 (0.819), which flags every project and is right 69\% of the time, and the best accuracy (0.707, logistic regression) is barely above its 0.693. F1 favors the baseline here, because overrun is the majority class. Balanced accuracy, the mean of the recall on overruns and on non-overruns, weighs both classes equally: the baseline reaches 0.5 and the models 0.55 to 0.65. The ranking signal therefore survives on a label based on money spent, but at a fixed threshold it improves only modestly on ``assume an overrun''.
+
+\begin{table}[t]
+\caption{Near-complete subset ($n=150$, label by spending)}
+\label{tab:nc}
+\centering
+\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lccccc}
+\toprule
+Model & ROC-AUC (range) & F1 & Acc. & Bal. & ROC $-$Year\\
+\midrule
+Majority & .500 & .819 & .693 & .500 & --\\
+Logistic & .732 (.707--.762) & .804 & .707 & .604 & .709\\
+LDA & .710 (.678--.735) & .801 & .687 & .548 & .704\\
+KNN & .723 (.694--.749) & .803 & .695 & .569 & .697\\
+Naive Bayes & .700 (.675--.727) & .573 & .563 & .652 & .685\\
+Tree & .615 (.556--.669) & .759 & .655 & .573 & .629\\
+Rand.\ forest & .697 (.645--.733) & .771 & .667 & .577 & .698\\
+\bottomrule
+\end{tabular}
+
+\vspace{2pt}
+\parbox{\columnwidth}{\footnotesize Mean over 20 repetitions of stratified 5-fold CV; hyperparameters tuned by an inner 5-fold CV. F1, Acc., Bal.\ (balanced accuracy): at threshold 0.5. ROC $-$Year: ROC-AUC without approval year. Range: 2.5--97.5\% of the repetitions (variation from fold assignment, not a confidence interval). Majority: always ``overrun''.}
+\end{table}
+
+\section{Discussion}\label{sec:disc}
+Four findings stand out. First, a random split overstates what approval-stage data can do: the gap between 0.83 and 0.72 ROC-AUC for the best model does not come from the lower overrun share, which leaves ROC-AUC unchanged, nor, as far as 86 recent test projects with 10 overruns can show, from recent projects being harder to rank. The more likely explanation is that a random split trains on projects from the same years as those it is tested on. Second, the age effect is real but not the whole story. Removing approval year leaves 0.71--0.77 on the random split, the models still rank projects within approval-year cohorts, and on near-complete projects, where exposure matters less, 0.63--0.71 remains on a label based on money spent (0.69--0.71 for all models but the tree). Third, part of the signal is regional: on states the models have never seen, ROC-AUC is 0.02--0.06 lower than in ordinary cross-validation, most for the tree and the random forest, and the linear models generalize best. Fourth, the remaining signal is moderate. The random forest ranks projects best on both splits, but its intervals overlap with those of LDA and KNN, a paired bootstrap does not establish its lead, and on the near-complete projects the models beat ``assume an overrun'' only modestly at a fixed threshold. These results are consistent with the view in Section~\ref{sec:related} that much overrun risk sits in process quality and in how costs are estimated and revised, which administrative records do not capture; they do not by themselves show it.
+
+\textbf{Use for Decisions and the Role of Approval Year.} A model of recorded revisions is not a cost forecast, but it can serve as a screening tool: an approving ministry could rank newly sanctioned projects by predicted risk and direct a second review of the estimate, a larger contingency, or closer monitoring to the top of the list, accepting the false alarms quantified in Section~\ref{sec:experiments}. At that moment every new project has the same approval year, so approval year cannot help to rank them; for this use, the results without it are the relevant ones. We keep approval year in the main models because dropping it from the start would hide the exposure effect, and we report every evaluation with and without it.
+
+\textbf{Deviations from the Project Plan.} Our plan at the previous checkpoint listed further analyses. The state-grouped evaluation is reported in Table~\ref{tab:state} and the error analysis by sector and state in Table~\ref{tab:err}; the three-class model is reported with and without approval year, and the confusion matrices of all six models are in the result files. The three-class model is evaluated only on the random split, since the chronological test set would hold about 17 projects per overrun class. The regression on the overrun percentage was not carried out: the distribution is extremely skewed (median 27.9\%, maximum 3,231\%), and a regression would have required a separate treatment of outliers.
+
+\textbf{Limitations.} On the full panel the models predict a recorded revision, not the final cost. All labels are measured in May 2024, so the training labels of the chronological split include revisions filed after its February 2022 cut-off; the split is forward in time for the features, not fully for the labels. Costs are nominal, not adjusted for inflation. Logistic regression and LDA are not regularized; with about 33 training projects per estimated coefficient this is acceptable, and ridge or lasso regression would be a natural extension. The chronological test set holds 34 overruns, so its intervals are wide. Projects in the same state or corridor may not be independent; the state-grouped evaluation addresses this for states, not for corridors within a state. The near-complete subset is selected, since stalled projects never reach 95\% spending. With 150 projects, its inner cross-validation tunes on about 96 projects per fit, so the chosen hyperparameters vary between folds; with the values selected on the random split instead, whose training data contain 119 of these 150 projects, results change by at most 0.007 ROC-AUC.
+
+\section{Conclusion}
+Without approval year, approval-stage information ranks projects at a ROC-AUC of 0.71--0.77 on a random split. Four conclusions follow. First, cost, sector, state, and planned duration carry real but moderate information about which projects will have a cost increase recorded. Second, a random split overstates this information, because it mixes projects from the same years and states into training and test data; predicting forward in time, the best model reaches 0.72. Third, the choice of the evaluation matters more than the choice of the model: no model's lead is established by a paired bootstrap. Fourth, the label is the main limitation: the models predict whether a cost increase has been officially recorded, and the audit shows that this record lags behind actual spending.
+
+\textbf{Future Work.} With final costs once the projects are completed, the same features could be tested against the outcome that matters. Since many projects are still open, the time until a first revision could be modeled as a censored outcome \cite{kaplan1958}. A further step is the overrun percentage as a regression target, which needs a separate treatment of its extreme skew (Section~\ref{sec:disc}).
+
+\section*{Code and Data Availability}
+All code, the extracted project table, and every result file are available at \url{https://github.com/thougheagle/cost-overrun-prediction}; \texttt{run\_all.R} reproduces all tables and figures. The source PDF is published by MoSPI \cite{mospi2024}. Analyses use R 4.5.3 with the packages class, MASS, nnet, rpart, e1071 1.7-17 (naive Bayes), and randomForest 4.7-1.2, with seed 42.
+
+\begin{thebibliography}{1}
+\bibitem{flyvbjerg2014} B. Flyvbjerg, ``What you should know about megaprojects and why: An overview,'' \emph{Project Management Journal}, vol. 45, no. 2, pp. 6--19, 2014.
+\bibitem{hirschman2014} A. O. Hirschman, \emph{Development Projects Observed}. Bloomsbury Publishing USA, 2014.
+\bibitem{abdelalim2024} A. M. Abdelalim, M. Salem, M. Salem, M. Al-Adwani, and M. Tantawy, ``An analysis of factors contributing to cost overruns in the global construction industry,'' \emph{Buildings}, vol. 15, no. 1, p. 18, 2024.
+\bibitem{turkyilmaz2024} A. H. Turkyilmaz and G. Polat, ``Risk-based completion cost overrun ratio estimation in construction projects using machine learning classification algorithms: A case study,'' \emph{Buildings}, vol. 14, no. 11, p. 3541, 2024.
+\bibitem{plebankiewicz2020} E. Plebankiewicz and D. Wieczorek, ``Prediction of cost overrun risk in construction projects,'' \emph{Sustainability}, vol. 12, no. 22, p. 9341, 2020.
+\bibitem{andric2024} J. M. Andri\'{c}, S. Lin, Y. Cheng, and B. Sun, ``Determining cost and causes of overruns in infrastructure projects in South Asia,'' \emph{Sustainability}, vol. 16, no. 24, p. 11159, 2024.
+\bibitem{flyvbjerg2016} B. Flyvbjerg and C. R. Sunstein, ``The principle of the malevolent hiding hand; or, the planning fallacy writ large,'' \emph{Social Research}, vol. 83, no. 4, pp. 979--1004, 2016.
+\bibitem{flyvbjerg2008} B. Flyvbjerg, ``Curbing optimism bias and strategic misrepresentation in planning: Reference class forecasting in practice,'' \emph{European Planning Studies}, vol. 16, no. 1, pp. 3--21, 2008.
+\bibitem{singh2010} R. Singh, ``Delays and cost overruns in infrastructure projects: Extent, causes and remedies,'' \emph{Economic and Political Weekly}, vol. 45, no. 21, pp. 43--54, 2010.
+\bibitem{kaplan1958} E. L. Kaplan and P. Meier, ``Nonparametric estimation from incomplete observations,'' \emph{Journal of the American Statistical Association}, vol. 53, no. 282, pp. 457--481, 1958.
+\bibitem{rajyasabha2024} Ministry of Statistics and Programme Implementation, ``Answer to Rajya Sabha unstarred question no.~158,'' Parliament of India, New Delhi, Jul. 22, 2024. [Online]. Available: \url{https://rsdebate.nic.in/bitstream/123456789/749497/1/PQ_265_22072024_U158_p499_p499.pdf}
+\bibitem{mospi2024} Ministry of Statistics and Programme Implementation, ``Flash report on central sector infrastructure projects costing Rs.~150 crore and above,'' Government of India, New Delhi, May 2024. [Online]. Available: \url{https://www.mospi.gov.in}
+\end{thebibliography}
+
+\end{document}

@@ -1,0 +1,7 @@
+"by","group","projects","overruns","share","found","recall","false_alarms","auc"
+"sector","Coal",23,1,0.04,0,0,0,0.818
+"sector","Railways",45,26,0.58,20,0.77,10,0.671
+"sector","Road Transport And Highways",219,44,0.2,23,0.52,20,0.842
+"state","ANDHRA PRADESH",20,7,0.35,5,0.71,0,0.967
+"state","MAHARASHTRA",49,2,0.04,1,0.5,5,0.936
+"state","UTTAR PRADESH",26,10,0.38,6,0.6,3,0.819

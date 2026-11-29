@@ -1,0 +1,30 @@
+R version: R version 4.5.3 (2026-03-11) 
+
+[A] near-complete: 150 | label_spent = 1: 104 | of these also label_anticipated = 1: 59 
+    no revision (anticipated == original): 83 | spent more than original (= more than the official estimate): 43 (51.8%) 
+null device 
+          1 
+     yr label_anticipated   n
+1  2012        0.74561404 114
+2  2013        0.63157895  19
+3  2014        0.46153846  26
+4  2015        0.47142857  70
+5  2016        0.44117647 102
+6  2017        0.29813665 161
+7  2018        0.31055901 161
+8  2019        0.26174497 149
+9  2020        0.20089286 224
+10 2021        0.15181518 303
+11 2022        0.11490683 322
+12 2023        0.03947368 152
+13 2024        0.00000000  12
+
+[C] random stratified split | train 1452 (overrun 25.2% ) | test 363 (overrun 25.3% )
+           acc  prec   rec    f1 roc_auc pr_auc
+majority 0.747    NA 0.000    NA   0.500  0.253
+logistic 0.727 0.473 0.674 0.556   0.787  0.565
+
+[C] time split (train <= 2020, test >= 2021) | train 1026 (overrun 36.0% ) | test 789 (overrun 11.3% )
+           acc  prec   rec    f1 roc_auc pr_auc
+majority 0.887    NA 0.000    NA    0.50  0.113
+logistic 0.831 0.176 0.135 0.153    0.68  0.187

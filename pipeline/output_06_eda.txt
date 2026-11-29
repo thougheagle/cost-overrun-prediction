@@ -1,0 +1,28 @@
+sectors shown: 9 of 21 | projects covered: 1761 
+                         sector label_anticipated    n
+                           Coal        0.06837607  117
+                          Power        0.16037736  106
+    Road Transport And Highways        0.19924457 1059
+                Water Resources        0.21951220   41
+                      Petroleum        0.23728814  118
+ Department Of Higher Education        0.25000000   20
+              Urban Development        0.25000000   28
+                 Civil Aviation        0.37837838   37
+                       Railways        0.58297872  235
+null device 
+          1 
+
+cost quintile upper bounds (Rs crore): 277 442 798 1434 108000 
+overrun share by cost quintile: 19.6 18.5 25.9 25.6 36.6 
+duration quintile upper bounds (months): 24 34 42 60 407 
+overrun share by duration quintile: 14.8 16.2 21.7 31.9 39.8 
+null device 
+          1 
+
+descriptives (medians): overrun vs. no overrun vs. all
+              n cost_med dur_med year_med spent_med
+overrun     458   764.71      45     2017      0.65
+no_overrun 1357   510.97      36     2021      0.41
+all        1815   569.63      37     2020      0.46
+
+missing planned duration: 36 
